@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>单词记忆助手 Pro</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .shake { animation: shake 0.5s; }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-10px); }
+            75% { transform: translateX(10px); }
+        }
+        .correct-flash { color: #10b981 !important; transition: color 0.3s; }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen p-4 md:p-8 font-sans">
+    <div class="max-w-2xl mx-auto">
+        <header class="text-center mb-10">
+            <h1 class="text-4xl font-extrabold text-slate-800 tracking-tight">Vocab Master</h1>
+            <p class="text-slate-500 mt-2">单词拼写测试 · 例句辅助记忆</p>
+        </header>
+
+        <div id="upload-section" class="bg-white p-12 rounded-3xl shadow-sm border-2 border-dashed border-slate-300 text-center transition-hover hover:border-indigo-400">
+            <input type="file" id="fileInput" accept=".json" class="hidden">
+            <label for="fileInput" class="cursor-pointer block">
+                <div class="text-6xl mb-4">📂</div>
+                <p class="text-xl font-semibold text-slate-700">导入 生词本.json</p>
+            </label>
+        </div>
+
+        <div id="quiz-section" class="hidden space-y-6">
+            <div class="flex justify-between items-center px-2">
+                <div id="stats" class="bg-slate-200 text-slate-600 px-3 py-1 rounded-full text-xs font-bold uppercase">测试中</div>
+                <div id="weight-info" class="text-orange-600 font-bold text-xs uppercase tracking-widest"></div>
+            </div>
+
+            <div class="bg-white p-10 rounded-3xl shadow-xl border border-slate-100">
+                <div class="min-h-[120px] flex flex-col justify-center">
+                    <div id="definition" class="text-2xl font-bold text-slate-800 leading-snug mb-4 text-center"></div>
+                    
+                    <div id="example-container" class="mt-2 p-4 bg-slate-50 rounded-2xl border border-slate-100 hidden relative group">
+                        <p id="example-text" class="text-lg leading-relaxed text-slate-600 italic font-serif pr-8"></p>
+                        <button onclick="speakExample()" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-indigo-500 transition-colors" title="朗读例句">
+                            <span class="text-xl">🔊</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="answer-reveal" class="hidden mt-6 p-4 bg-red-50 border border-red-100 rounded-xl text-center transition-all">
+                    <span class="text-sm text-red-400 block uppercase font-bold mb-1">正确拼写</span>
+                    <span id="correct-word-display" class="text-3xl font-black text-red-600 tracking-wider"></span>
+                </div>
+
+                <div class="mt-10 relative">
+                    <input type="text" id="answerInput" autocomplete="off" spellcheck="false"
+                        class="w-full text-3xl font-medium border-b-2 border-slate-200 focus:border-indigo-500 outline-none py-3 transition-colors bg-transparent text-center"
+                        placeholder="拼写该单词...">
+                </div>
+
+                <div class="grid grid-cols-3 gap-4 mt-10">
+                    <button id="speakBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-700 py-4 rounded-2xl font-bold transition flex items-center justify-center gap-2">
+                        <span>🔤</span> <span>发音 (F1)</span>
+                    </button>
+                    <button id="skipBtn" class="bg-white border-2 border-slate-100 hover:bg-slate-50 text-slate-400 py-4 rounded-2xl font-bold transition">
+                        跳过 (Esc)
+                    </button>
+                    <button id="submitBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white py-4 rounded-2xl font-black shadow-lg shadow-indigo-200 transition">
+                        确认 (Enter)
+                    </button>
+                </div>
+            </div>
+            <p class="text-center text-slate-400 text-xs">提示：F1 听单词，点击例句右侧喇叭听整句</p>
+        </div>
+    </div>
+
+    <script>
+        let wordList = [];
+        let currentWord = null;
+        let currentExample = "";
+        let isLocked = false;
+
+        const fileInput = document.getElementById('fileInput');
+        const answerInput = document.getElementById('answerInput');
+        const definitionEl = document.getElementById('definition');
+        const exampleContainer = document.getElementById('example-container');
+        const exampleText = document.getElementById('example-text');
+        const answerReveal = document.getElementById('answer-reveal');
+        const correctDisplay = document.getElementById('correct-word-display');
+
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                try {
+                    let data = JSON.parse(event.target.result);
+                    if (typeof data[0] === 'string') data = JSON.parse(data[0]);
+                    wordList = data.map(item => ({ ...item, weight: 1 }));
+                    document.getElementById('upload-section').classList.add('hidden');
+                    document.getElementById('quiz-section').classList.remove('hidden');
+                    nextQuestion();
+                } catch (err) { alert('JSON 格式解析失败'); }
+            };
+            reader.readAsText(file);
+        });
+
+        function getRandomWord() {
+            const totalWeight = wordList.reduce((sum, item) => sum + item.weight, 0);
+            let random = Math.random() * totalWeight;
+            for (const item of wordList) {
+                if (random < item.weight) return item;
+                random -= item.weight;
+            }
+            return wordList[0];
+        }
+
+        function nextQuestion() {
+            isLocked = false;
+            currentWord = getRandomWord();
+            answerInput.value = '';
+            answerInput.classList.remove('shake', 'correct-flash');
+            answerReveal.classList.add('hidden');
+            
+            // 显示定义
+            definitionEl.textContent = currentWord.definitions;
+
+            // 随机显示并准备一个例句
+            if (currentWord.examples && currentWord.examples.length > 0) {
+                currentExample = currentWord.examples[Math.floor(Math.random() * currentWord.examples.length)];
+                exampleText.textContent = currentExample;
+                exampleContainer.classList.remove('hidden');
+            } else {
+                currentExample = "";
+                exampleContainer.classList.add('hidden');
+            }
+
+            document.getElementById('stats').textContent = `${currentWord.word.length} LETTERS`;
+            document.getElementById('weight-info').textContent = currentWord.weight > 1 ? `重难点 (×${currentWord.weight})` : '';
+            answerInput.focus();
+        }
+
+        function handleWrong() {
+            if (isLocked) return;
+            isLocked = true;
+            currentWord.weight = Math.min(10, currentWord.weight + 2);
+            
+            // 显示正确答案
+            answerInput.classList.add('shake');
+            correctDisplay.textContent = currentWord.word;
+            answerReveal.classList.remove('hidden');
+            
+            speakWord(); // 错误时读一遍单词加强记忆
+            setTimeout(nextQuestion, 2500);
+        }
+
+        function checkAnswer() {
+            if (isLocked) return;
+            const userAns = answerInput.value.trim().toLowerCase();
+            const correctAns = currentWord.word.toLowerCase();
+
+            if (userAns === correctAns) {
+                currentWord.weight = Math.max(1, currentWord.weight - 1);
+                answerInput.classList.add('correct-flash');
+                isLocked = true;
+                setTimeout(nextQuestion, 800);
+            } else {
+                handleWrong();
+            }
+        }
+
+        function speakWord() {
+            if (!currentWord) return;
+            const msg = new SpeechSynthesisUtterance(currentWord.word);
+            msg.lang = 'en-US';
+            window.speechSynthesis.speak(msg);
+        }
+
+        function speakExample() {
+            if (!currentExample) return;
+            const msg = new SpeechSynthesisUtterance(currentExample);
+            msg.lang = 'en-US';
+            msg.rate = 0.9;
+            window.speechSynthesis.speak(msg);
+        }
+
+        document.getElementById('submitBtn').addEventListener('click', checkAnswer);
+        document.getElementById('speakBtn').addEventListener('click', speakWord);
+        document.getElementById('skipBtn').addEventListener('click', handleWrong);
+
+        window.addEventListener('keydown', (e) => {
+            if (isLocked) return;
+            if (e.key === 'Enter') checkAnswer();
+            if (e.key === 'Escape') handleWrong();
+            if (e.key === 'F1') { e.preventDefault(); speakWord(); }
+        });
+    </script>
+</body>
+</html>
